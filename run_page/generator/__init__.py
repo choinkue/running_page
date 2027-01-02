@@ -5,7 +5,8 @@ import sys
 import arrow
 import stravalib
 from gpxtrackposter import track_loader
-from polyline_processor import filter_out
+from location_privacy import sanitize_location_country
+from polyline_processor import IGNORE_START_END_RANGE, filter_out
 from sqlalchemy import func
 from synced_data_file_logger import save_synced_data_file_list
 
@@ -67,13 +68,11 @@ class Generator:
         for activity in self.client.get_activities(**filters):
             if self.only_run and activity.type != "Run":
                 continue
-            if IGNORE_BEFORE_SAVING and activity.map and activity.map.summary_polyline:
-                activity.map.summary_polyline = filter_out(
-                    activity.map.summary_polyline
-                )
             #  strava use total_elevation_gain as elevation_gain
             activity.elevation_gain = activity.total_elevation_gain
             activity.subtype = activity.type
+            # IGNORE_START_END_RANGE trimming happens in update_or_create_activity
+            # so every sync source stores the already-trimmed polyline.
             created = update_or_create_activity(self.session, activity)
             if created:
                 sys.stdout.write("+")
@@ -155,7 +154,20 @@ class Generator:
             activity.streak = streak  # type: ignore
             last_date = date
             exported_activity = activity.to_dict()
-            if not IGNORE_BEFORE_SAVING:
+            if exported_activity.get("location_country"):
+                # Never export street-level addresses, even if an old row has one.
+                exported_activity["location_country"] = sanitize_location_country(
+                    exported_activity["location_country"]
+                )
+            if IGNORE_START_END_RANGE > 0:
+                # Always enforce the start/end hiding on export, whatever
+                # IGNORE_BEFORE_SAVING says. Rows trimmed at save time carry
+                # polyline_trimmed=True, so the cut is never applied twice.
+                if not getattr(activity, "polyline_trimmed", False):
+                    exported_activity["summary_polyline"] = filter_out(
+                        exported_activity["summary_polyline"]
+                    )
+            elif not IGNORE_BEFORE_SAVING:
                 exported_activity["summary_polyline"] = filter_out(
                     exported_activity["summary_polyline"]
                 )

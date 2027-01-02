@@ -78,6 +78,9 @@ def start_end_hiding(polyline: list[tuple[float]], distance: int) -> list[tuple[
         if starting_distance > distance:
             start_index = i
             break
+    else:
+        # The whole track stays inside the hidden start section.
+        return []
 
     ending_distance = 0
     for i in range(len(polyline) - 2, -1, -1):
@@ -85,6 +88,9 @@ def start_end_hiding(polyline: list[tuple[float]], distance: int) -> list[tuple[
         if ending_distance > distance:
             end_index = i
             break
+    else:
+        # The whole track stays inside the hidden end section.
+        return []
 
     if start_index >= end_index:
         return []

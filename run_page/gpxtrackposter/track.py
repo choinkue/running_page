@@ -132,7 +132,7 @@ class Track:
         self.start_time_local = start_time
         self.end_time = start_time + activity.elapsed_time
         self.length = float(activity.distance)
-        if IGNORE_BEFORE_SAVING:
+        if IGNORE_BEFORE_SAVING and not getattr(activity, "polyline_trimmed", False):
             summary_polyline = filter_out(activity.summary_polyline)
         else:
             summary_polyline = activity.summary_polyline
