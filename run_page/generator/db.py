@@ -1,9 +1,9 @@
 import datetime
-import random
-import string
 
-from geopy.geocoders import Nominatim, options
+from location_privacy import sanitize_location_country
+from polyline_processor import IGNORE_START_END_RANGE, filter_out
 from sqlalchemy import (
+    Boolean,
     Column,
     Float,
     Integer,
@@ -17,17 +17,6 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
 Base = declarative_base()
-
-
-# random user name 8 letters
-def randomword():
-    letters = string.ascii_lowercase
-    return "".join(random.choice(letters) for i in range(4))
-
-
-options.default_user_agent = "running_page"
-# reverse the location (lat, lon) -> location detail
-g = Nominatim(user_agent=randomword())
 
 
 ACTIVITY_KEYS = [
@@ -64,6 +53,9 @@ class Activity(Base):
     average_heartrate = Column(Float)
     average_speed = Column(Float)
     elevation_gain = Column(Float)
+    # True when summary_polyline was already trimmed by IGNORE_START_END_RANGE
+    # before it was saved, so exports must not trim it a second time.
+    polyline_trimmed = Column(Boolean)
     streak = None
 
     def to_dict(self):
@@ -102,31 +94,23 @@ def update_or_create_activity(session, run_activity):
         ):
             current_elevation_gain = float(run_activity.elevation_gain)
 
+        summary_polyline = run_activity.map and run_activity.map.summary_polyline or ""
+        polyline_trimmed = False
+        if summary_polyline and IGNORE_START_END_RANGE > 0:
+            # Hide the start/end section (e.g. around home) before the track is
+            # stored, so the raw polyline never reaches the public repository
+            # whichever sync source produced it.
+            summary_polyline = filter_out(summary_polyline) or ""
+            polyline_trimmed = True
+
         if not activity:
-            start_point = run_activity.start_latlng
-            location_country = getattr(run_activity, "location_country", "")
-            # or China for #176 to fix
-            if not location_country and start_point or location_country == "China":
-                try:
-                    location_country = str(
-                        g.reverse(
-                            f"{start_point.lat}, {start_point.lon}",
-                            language="zh-CN",  # type: ignore
-                            timeout=15,
-                        )
-                    )
-                # limit (only for the first time)
-                except Exception:  # noqa: BLE001
-                    try:
-                        location_country = str(
-                            g.reverse(
-                                f"{start_point.lat}, {start_point.lon}",
-                                language="zh-CN",  # type: ignore
-                                timeout=15,
-                            )
-                        )
-                    except Exception:  # noqa: S110, BLE001
-                        pass
+            # The start point is deliberately never reverse-geocoded: geocoders
+            # return the street address and postal code, which would publish
+            # where the run began (usually home). Only a coarse, source-provided
+            # location is kept.
+            location_country = sanitize_location_country(
+                getattr(run_activity, "location_country", "")
+            )
 
             activity = Activity(
                 run_id=run_activity.id,
@@ -142,9 +126,8 @@ def update_or_create_activity(session, run_activity):
                 average_heartrate=run_activity.average_heartrate,
                 average_speed=float(run_activity.average_speed),
                 elevation_gain=current_elevation_gain,
-                summary_polyline=(
-                    run_activity.map and run_activity.map.summary_polyline or ""
-                ),
+                summary_polyline=summary_polyline,
+                polyline_trimmed=polyline_trimmed,
             )
             session.add(activity)
             created = True
@@ -158,9 +141,12 @@ def update_or_create_activity(session, run_activity):
             activity.average_heartrate = run_activity.average_heartrate
             activity.average_speed = float(run_activity.average_speed)
             activity.elevation_gain = current_elevation_gain
-            activity.summary_polyline = (
-                run_activity.map and run_activity.map.summary_polyline or ""
-            )
+            activity.summary_polyline = summary_polyline
+            activity.polyline_trimmed = polyline_trimmed
+            if activity.location_country:
+                activity.location_country = sanitize_location_country(
+                    activity.location_country
+                )
     except Exception as e:  # noqa: BLE001
         print(f"something wrong with {run_activity.id}")
         print(str(e))

@@ -18,6 +18,7 @@ import polyline
 from generator.db import Activity, init_db
 from geopy.exc import GeocoderServiceError, GeocoderTimedOut
 from geopy.geocoders import Nominatim
+from location_privacy import sanitize_location_country
 
 # Initialize geocoder
 geocoder = Nominatim(user_agent="running_page_location_fix")
@@ -119,8 +120,9 @@ def fix_location_for_activity(session, activity, dry_run=False):
         lat, lon = coords
         print(f"  Extracted coordinates: {lat}, {lon}")
 
-        # Reverse geocode to get better location
-        new_location = reverse_geocode(lat, lon)
+        # Reverse geocode to get better location, then keep only the coarse
+        # (city/country) part: street-level addresses must never be stored.
+        new_location = sanitize_location_country(reverse_geocode(lat, lon))
 
         if new_location:
             # Check if new location is more specific than "China"
